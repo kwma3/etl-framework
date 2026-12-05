@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+usage() {
+  cat <<EOF
+Usage: ./etl <command> [options]
+
+Commands:
+  up              Start the selected POC stack
+  deploy          Deploy Terraform stack (sfn only)
+  list-jobs       List registered ETL jobs / Airflow DAGs
+  run-job         Run an ETL job
+  query-ddb       View job run records in DynamoDB
+  status          Check stack health
+  logs            Follow container logs
+  destroy         Tear down Terraform resources (sfn only)
+  down            Stop and clean up the selected POC
+  test            Run pytest suite
+  dashboard       Launch live web dashboard (port 8080)
+  view-dashboard  Inspect CloudWatch dashboard layout
+
+Options:
+  --poc <sfn|airflow>   Select POC (case-insensitive, default: sfn)
+  --job <name>          Job name (e.g. customer_orders, user_activity)
+  --params <json>       JSON parameters string (default: '{}')
+  --dry-run             Print the make commands without executing
+  -h, --help            Show this help message
+
+Examples:
+  ./etl up --poc sfn
+  ./etl up --poc airflow
+  ./etl run-job --poc airflow --job customer_orders
+  ./etl down --poc airflow
+EOF
+}
+
+if [[ $# -eq 0 ]]; then
+  usage
+  exit 1
+fi
+
+CMD=""
+POC="sfn"
+JOB=""
+PARAMS=""
+DRY_RUN=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --poc)
+      [[ $# -lt 2 ]] && { echo "Error: --poc requires a value (sfn or airflow)" >&2; exit 1; }
+      POC="$2"
+      shift 2
+      ;;
+    --poc=*)
+      POC="${1#--poc=}"
+      shift
+      ;;
+    --job)
+      [[ $# -lt 2 ]] && { echo "Error: --job requires a value" >&2; exit 1; }
+      JOB="$2"
+      shift 2
+      ;;
+    --job=*)
+      JOB="${1#--job=}"
+      shift
+      ;;
+    --params)
+      [[ $# -lt 2 ]] && { echo "Error: --params requires a JSON value" >&2; exit 1; }
+      PARAMS="$2"
+      shift 2
+      ;;
+    --params=*)
+      PARAMS="${1#--params=}"
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN="-n"
+      shift
+      ;;
+    -*)
+      echo "Unknown option: $1" >&2
+      usage
+      exit 1
+      ;;
+    *)
+      if [[ -z "$CMD" ]]; then
+        CMD="$1"
+      else
+        echo "Unexpected argument: $1" >&2
+        exit 1
+      fi
+      shift
+      ;;
+  esac
+done
+
+if [[ -z "$CMD" ]]; then
+  echo "Error: missing <command>" >&2
+  usage
+  exit 1
+fi
+
+MAKE_ARGS=("-C" "$SCRIPT_DIR" "$CMD" "poc=$POC")
+[[ -n "$DRY_RUN" ]] && MAKE_ARGS=("$DRY_RUN" "${MAKE_ARGS[@]}")
+[[ -n "$JOB" ]] && MAKE_ARGS+=("JOB=$JOB")
+[[ -n "$PARAMS" ]] && MAKE_ARGS+=("PARAMS=$PARAMS")
+
+exec make "${MAKE_ARGS[@]}"

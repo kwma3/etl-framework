@@ -1,0 +1,60 @@
+services:
+  airflow-localstack:
+    container_name: etl_airflow_localstack
+    image: localstack/localstack:latest
+    ports:
+      - "127.0.0.1:4567:4566"            # Isolated from Step Functions POC (4566)
+    environment:
+      - SERVICES=s3,dynamodb
+      - AWS_DEFAULT_REGION=us-east-1
+      - DEBUG=0
+      - PERSISTENCE=0
+      - LOCALSTACK_AUTH_TOKEN=${LOCALSTACK_AUTH_TOKEN:-}
+    volumes:
+      - "./airflow/localstack-init:/etc/localstack/init/ready.d"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4566/_localstack/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  airflow:
+    container_name: etl_airflow
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    depends_on:
+      airflow-localstack:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8081:8080"            # Airflow Web UI (isolated from dashboard on 8080)
+    environment:
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=False
+      - AIRFLOW__API__AUTH_BACKENDS=airflow.api.auth.backend.basic_auth
+      - AIRFLOW__WEBSERVER__SECRET_KEY=etl-framework-airflow-poc-secret
+      - _AIRFLOW_WWW_USER_USERNAME=admin
+      - _AIRFLOW_WWW_USER_PASSWORD=admin
+      - PYTHONPATH=/opt/airflow/src
+      - ETL_SRC_DIR=/opt/airflow/src
+      - AWS_ENDPOINT_URL=http://airflow-localstack:4566
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_REGION=us-east-1
+      - AWS_DEFAULT_REGION=us-east-1
+      - RAW_BUCKET=etl-framework-raw-dev
+      - PROCESSED_BUCKET=etl-framework-processed-dev
+      - METADATA_TABLE=etl-framework-metadata-dev
+    volumes:
+      - "./airflow/dags:/opt/airflow/dags"
+      - "./src:/opt/airflow/src"
+    command: >
+      bash -c "airflow db migrate &&
+      (airflow users create --username admin --firstname Admin --lastname User --role Admin --email admin@example.com --password admin ||
+       airflow users reset-password --username admin --password admin) &&
+      exec airflow standalone"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
